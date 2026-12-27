@@ -1,20 +1,21 @@
 const express = require('express');
 const http = require('http');
-const https = require('https');
 const bodyParser = require('body-parser');
 const cors = require('cors');
-const fs = require('fs');
 const app = express();
 let server;
 require('dotenv').config();
-// DB IMPORT
-require('./dbConnection/index');
-// require('./controllers/scheduler');
+
+// DB pool is shared by API routes and the automatic Main Admin bootstrap.
+const { pool } = require('./dbConnection/index');
+const { ensureMainAdmin } = require('./scripts/seedMainAdmin');
+
 app.use(express.json());
 app.use(express.static('public'));
 app.use('/api', express.static(__dirname + '/templates'));
 app.use(express.urlencoded({ extended: true }));
 app.use(bodyParser.json());
+
 const allowedOrigins = (process.env.FRONTEND_URL || "").split(",").map(value => value.trim()).filter(Boolean);
 app.use(cors({
     origin: (origin, callback) => {
@@ -40,9 +41,26 @@ app.use((err, req, res, next) => {
     err.message = err.message || "Internal Server Error";
     res.status(err.statusCode).json({ message: err.message });
 });
-// Render terminates HTTPS at its edge; the Node service listens on the assigned PORT.
+
 const port = Number(process.env.PORT || process.env.SECURE_PORT || 5000);
 server = http.createServer(app);
-server.listen(port, "0.0.0.0", () => {
-    console.log(`API server listening on port ${port}`);
+
+async function startServer() {
+    // Fail deployment startup if the configured database is unavailable.
+    const dbConnection = await pool.getConnection();
+    dbConnection.release();
+    console.log('Connected to MySQL (startup check).');
+
+    // Automatically create/activate the Main Admin before accepting traffic.
+    await ensureMainAdmin();
+
+    server.listen(port, "0.0.0.0", () => {
+        console.log(`API server listening on port ${port}`);
+    });
+}
+
+startServer().catch(async (error) => {
+    console.error('Application startup failed:', error);
+    try { await pool.end(); } catch (_) {}
+    process.exit(1);
 });
