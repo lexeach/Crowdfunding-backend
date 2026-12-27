@@ -1,11 +1,50 @@
 const con = require('../dbConnection');
 const admin = require('firebase-admin');
-const serviceAccount = require('./serviceAccountKey.json');
+const fs = require('fs');
+const path = require('path');
 const saveUserNotifications = require('../controllers/saveUserNotifications');
 
-admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-});
+// Firebase push notifications are optional. The backend must still start when
+// credentials have not been configured in the hosting environment.
+let firebaseReady = false;
+
+function loadFirebaseServiceAccount() {
+    const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+
+    if (raw && raw.trim()) {
+        const parsed = JSON.parse(raw);
+        if (parsed.private_key) {
+            parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+        }
+        return parsed;
+    }
+
+    // Optional local-development fallback. Never commit this private file.
+    const localKeyPath = path.join(__dirname, 'serviceAccountKey.json');
+    if (fs.existsSync(localKeyPath)) {
+        return JSON.parse(fs.readFileSync(localKeyPath, 'utf8'));
+    }
+
+    return null;
+}
+
+try {
+    const serviceAccount = loadFirebaseServiceAccount();
+    if (serviceAccount) {
+        if (!admin.apps.length) {
+            admin.initializeApp({
+                credential: admin.credential.cert(serviceAccount),
+            });
+        }
+        firebaseReady = true;
+        console.log('Firebase Admin initialized successfully.');
+    } else {
+        console.warn('Firebase push notifications disabled: FIREBASE_SERVICE_ACCOUNT_JSON is not configured.');
+    }
+} catch (error) {
+    firebaseReady = false;
+    console.error('Firebase Admin initialization failed; push notifications are disabled:', error.message);
+}
 
 
 async function sendNotificationToDevice(userIds, deviceTokens, title, body, imageUrl = '') {
@@ -130,5 +169,6 @@ module.exports = {
     sendNotificationToDevice,
     pushNotifications,
     sendNotificationToGamePlayers,
-    admin
+    admin,
+    firebaseReady
 };
