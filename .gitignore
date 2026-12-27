@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+public/uploads/*
+!public/uploads/.gitkeep
+pushNotification/serviceAccountKey.json
+private_uploads/*
+!private_uploads/registration-payment-proofs/.gitkeep

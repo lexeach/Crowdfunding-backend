@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: crowdfunding-mlm-backend
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: registration-payment-proofs
+      mountPath: /opt/render/project/src/private_uploads
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        value: "24"
+      - key: OTP_TEST_MODE
+        value: "true"
+      - key: MAIN_HOST
+        sync: false
+      - key: MAIN_USER
+        sync: false
+      - key: MAIN_PASS
+        sync: false
+      - key: MAIN_NAME
+        sync: false
+      - key: MAIN_PORT
+        value: "3306"
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: API_KEY
+        sync: false
+      - key: BASE_URI
+        sync: false
+      - key: NETWORK
+        sync: false
+      - key: PRIVATE_SECRET_KEY
+        sync: false
+      - key: image_url
+        sync: false
+      - key: support_email
+        sync: false
+      - key: help_link
+        sync: false
+      - key: host
+        sync: false
+      - key: mail
+        sync: false
+      - key: pass
+        sync: false
