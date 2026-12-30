@@ -37,6 +37,31 @@ function getAdminSeedConfig() {
   return { name, email, password };
 }
 
+// The login/admin ID is a separate random numeric value stored in admin_register.admin_id.
+// routes_admin.id is only an internal mapping-row primary key and must auto-increment.
+async function ensureRoutesAdminIdAutoIncrement(connection) {
+  const [columns] = await connection.execute(
+    `SELECT EXTRA FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'routes_admin' AND COLUMN_NAME = 'id'
+     LIMIT 1`
+  );
+  if (columns.length === 0) {
+    throw new Error("routes_admin.id column was not found; refusing to modify the table automatically.");
+  }
+
+  const extra = String(columns[0].EXTRA || '').toLowerCase();
+  if (!extra.includes('auto_increment')) {
+    // Matches the existing live schema: INT(11) NOT NULL PRIMARY KEY.
+    // ALTER preserves existing mapping rows and only changes how new internal IDs are generated.
+    await connection.execute(
+      "ALTER TABLE routes_admin MODIFY COLUMN id INT(11) NOT NULL AUTO_INCREMENT"
+    );
+    console.log("[DB MIGRATION] routes_admin.id configured as AUTO_INCREMENT; existing rows preserved.");
+  } else {
+    console.log("[DB MIGRATION] routes_admin.id already uses AUTO_INCREMENT.");
+  }
+}
+
 async function grantAllRoutes(connection, adminId) {
   const [routes] = await connection.execute("SELECT id FROM file_routes");
   let added = 0;
@@ -66,6 +91,8 @@ async function ensureMainAdmin() {
 
   const connection = await pool.getConnection();
   try {
+    // DDL runs before the data transaction because MySQL ALTER TABLE implicitly commits.
+    await ensureRoutesAdminIdAutoIncrement(connection);
     await connection.beginTransaction();
 
     const [existing] = await connection.execute(
