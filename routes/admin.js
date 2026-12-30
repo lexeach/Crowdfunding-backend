@@ -348,7 +348,7 @@ router.get("/registration-payment-requests", verifyToken, async (req, res) => {
         const [[exists]] = await con.execute("SELECT admin_id FROM admin_register WHERE admin_id=? AND status='1'", [admin_id]);
         if (!exists) return res.status(403).json({ status: false, message: "Admin account is not active." });
         const [rows] = await con.execute(
-            `SELECT r.request_id, r.userid, u.user_name, u.user_email, r.amount, r.depositor_name, r.transaction_reference, r.payment_mode, r.payment_date, r.proof_path, r.status, r.comment, r.created_at FROM registration_payment_requests r JOIN user u ON u.userid=r.userid ORDER BY r.created_at DESC`
+            `SELECT r.request_id, r.userid, u.user_name, u.user_email, r.amount, r.depositor_name, r.transaction_reference, r.payment_mode, r.payment_date, r.proof_path, r.status, r.comment, r.created_at FROM registration_payment_requests r JOIN user u ON u.userid = r.userid COLLATE utf8mb4_unicode_ci ORDER BY r.created_at DESC`
         );
         return res.json({ status: true, data: rows });
     } catch (error) { console.error("Manual payment queue error:", error); return res.status(500).json({ status: false, message: "Unable to load requests." }); }
