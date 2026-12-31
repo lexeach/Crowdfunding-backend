@@ -394,8 +394,26 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
         if (exists.length == 0) return res.status(400).json({ error: "User Not Found" });
         let [user_account] = await pool.execute("SELECT `bank_name`,`bank_add`, `bank_branch`, `ifsc`, `acc_no`, `pan_no`, `status`, `created_at` FROM `bank_kyc` WHERE userid=? order by id desc", [userid]);
         let [deposit_request] = await pool.execute("SELECT * FROM `fiat_payment` WHERE userid=? order by id desc", [userid]);
-        let [withdrawal_request] = await pool.execute("SELECT * FROM `withdrawal_request` WHERE userid=? order by id desc", [userid]);
-        let [[total_withdrawal]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) AS total_amount FROM withdrawal_request WHERE userid=? AND status='1'`, [userid]);
+        // Withdrawal tables may not exist in older or partially migrated databases.
+        // Their absence must not prevent an otherwise valid user from authenticating.
+        let withdrawal_request = [];
+        let total_withdrawal = { total_amount: 0 };
+        try {
+            [withdrawal_request] = await pool.execute(
+                "SELECT * FROM `withdrawal_request` WHERE userid=? ORDER BY id DESC",
+                [userid]
+            );
+            [[total_withdrawal]] = await pool.execute(
+                "SELECT COALESCE(SUM(amount), 0) AS total_amount FROM `withdrawal_request` WHERE userid=? AND status='1'",
+                [userid]
+            );
+        } catch (withdrawalError) {
+            if (withdrawalError.code === 'ER_NO_SUCH_TABLE') {
+                console.warn('[AUTH] withdrawal_request table is missing; returning empty withdrawal data. Apply the database migration before enabling withdrawal features.');
+            } else {
+                throw withdrawalError;
+            }
+        }
         let [[total_deposit]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) AS total_amount FROM fiat_payment WHERE userid=? AND status='1'`, [userid]);
         const [[{ total_reward }]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) AS total_reward FROM transaction_history WHERE userid = ? AND transaction_type IN ('referral_bonus', 'coreferral_bonus')`, [userid]);
         let [referral_tree] = await pool.execute("WITH RECURSIVE ReferralTree AS (SELECT u1.userid, u1.user_email, u1.user_name, u1.wallet_Address, u1.country_code, u1.mobile_no, u1.income, u1.level_income_received, u1.stage_income_received, u1.user_level, u1.registration_date, u1.reffereral_code, u1.coreferrer_code, u1.referred_users, u1.coreferred_users, u1.selfie, u1.partner_income, u1.withdrawable_income, u1.sponser_income, u1.is_partner, u1.partner_id, u1.is_qualified, u1.is_top_approved, 1 AS level FROM user u1 WHERE u1.reffereral_code = ? UNION ALL SELECT u2.userid, u2.user_email, u2.user_name, u2.wallet_Address, u2.country_code, u2.mobile_no, u2.income, u2.level_income_received, u2.stage_income_received, u2.user_level, u2.registration_date, u2.reffereral_code, u2.coreferrer_code, u2.referred_users, u2.coreferred_users, u2.selfie, u2.partner_income, u2.withdrawable_income, u2.sponser_income, u2.is_partner, u2.partner_id, u2.is_qualified, u2.is_top_approved, rt.level + 1 FROM user u2 JOIN ReferralTree rt ON u2.reffereral_code = rt.userid WHERE rt.level < 5) SELECT * FROM ReferralTree", [userid]);
