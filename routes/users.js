@@ -416,7 +416,43 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
         }
         let [[total_deposit]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) AS total_amount FROM fiat_payment WHERE userid=? AND status='1'`, [userid]);
         const [[{ total_reward }]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) AS total_reward FROM transaction_history WHERE userid = ? AND transaction_type IN ('referral_bonus', 'coreferral_bonus')`, [userid]);
-        let [referral_tree] = await pool.execute("WITH RECURSIVE ReferralTree AS (SELECT u1.userid, u1.user_email, u1.user_name, u1.wallet_Address, u1.country_code, u1.mobile_no, u1.income, u1.level_income_received, u1.stage_income_received, u1.user_level, u1.registration_date, u1.reffereral_code, u1.coreferrer_code, u1.referred_users, u1.coreferred_users, u1.selfie, u1.partner_income, u1.withdrawable_income, u1.sponser_income, u1.is_partner, u1.partner_id, u1.is_qualified, u1.is_top_approved, 1 AS level FROM user u1 WHERE u1.reffereral_code = ? UNION ALL SELECT u2.userid, u2.user_email, u2.user_name, u2.wallet_Address, u2.country_code, u2.mobile_no, u2.income, u2.level_income_received, u2.stage_income_received, u2.user_level, u2.registration_date, u2.reffereral_code, u2.coreferrer_code, u2.referred_users, u2.coreferred_users, u2.selfie, u2.partner_income, u2.withdrawable_income, u2.sponser_income, u2.is_partner, u2.partner_id, u2.is_qualified, u2.is_top_approved, rt.level + 1 FROM user u2 JOIN ReferralTree rt ON u2.reffereral_code = rt.userid WHERE rt.level < 5) SELECT * FROM ReferralTree", [userid]);
+        // Build referral hierarchy in application code instead of WITH RECURSIVE.
+        // This supports older MySQL/MariaDB versions that do not support CTEs.
+        const collectReferralLevels = async ({ seedColumn, childColumn, selectColumns, maxDepth }) => {
+            const rows = [];
+            const visited = new Set([String(userid)]);
+            let [frontierRows] = await pool.execute(
+                `SELECT ${selectColumns}, 1 AS level FROM user WHERE ${seedColumn} = ?`,
+                [userid]
+            );
+            let frontier = frontierRows;
+            for (let depth = 1; depth <= maxDepth && frontier.length; depth += 1) {
+                const current = depth === 1
+                    ? frontier
+                    : frontier.map(row => ({ ...row, level: depth }));
+                const fresh = current.filter(row => {
+                    const key = String(row.userid);
+                    if (visited.has(key)) return false;
+                    visited.add(key);
+                    return true;
+                });
+                rows.push(...fresh);
+                if (depth === maxDepth || fresh.length === 0) break;
+                const parentIds = fresh.map(row => row.userid);
+                const placeholders = parentIds.map(() => '?').join(',');
+                const [children] = await pool.execute(
+                    `SELECT ${selectColumns}, ${depth + 1} AS level FROM user WHERE ${childColumn} IN (${placeholders})`,
+                    parentIds
+                );
+                frontier = children;
+            }
+            return rows;
+        };
+        const referralTreeColumns = 'userid, user_email, user_name, wallet_Address, country_code, mobile_no, income, level_income_received, stage_income_received, user_level, registration_date, reffereral_code, coreferrer_code, referred_users, coreferred_users, selfie, partner_income, withdrawable_income, sponser_income, is_partner, partner_id, is_qualified, is_top_approved';
+        let referral_tree = await collectReferralLevels({
+            seedColumn: 'reffereral_code', childColumn: 'reffereral_code',
+            selectColumns: referralTreeColumns, maxDepth: 5
+        });
         let [transaction_history] = await pool.execute("SELECT * FROM `transaction_history` WHERE userid=? AND  status != 'pending' order by id desc", [userid]);
         let [reffereral_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE reffereral_code=? AND status !=? order by id desc", [userid, 0]);
         let [partner_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE coreferrer_code=? AND status !=? order by id desc", [userid, 0]);
@@ -428,25 +464,22 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
         const [partnerHeightLevels] = await pool.execute(`SELECT pool_level, level_1, level_2, level_3, level_4, level_5, level_6, level_7, level_8, level_9, level_10 FROM partner_height_levels WHERE userid = ?`, [userid]);
         const [exam_cleard_user] = await pool.execute(`SELECT userid,user_name,user_email,country_code,mobile_no,coreferrer_code,reffereral_code,selfie FROM user WHERE is_qualified =? AND is_top_approved=? AND coreferrer_code=?`, [0, 1, userid]);
         const [[system_settings]] = await pool.execute(`SELECT passed_perc,partner_referral_required FROM system_settings ORDER BY id DESC LIMIT 1`);
-        let [referral_partner_tree] = await pool.execute(`
-  WITH RECURSIVE ReferralTree AS (
-    SELECT u1.userid, u1.is_partner, u1.is_qualified, 1 AS level
-    FROM user u1
-    WHERE u1.coreferrer_code = ?
-    UNION ALL
-    SELECT u2.userid, u2.is_partner, u2.is_qualified, rt.level + 1
-    FROM user u2
-    JOIN ReferralTree rt ON u2.reffereral_code = rt.userid
-    WHERE rt.level < 10
-  )
-  SELECT 
-    level, 
-    COUNT(*) AS Total_Partner, 
-    SUM(CASE WHEN is_partner = 1 THEN 1 ELSE 0 END) AS Fees_Paid_Partner,
-    SUM(CASE WHEN is_qualified = 1 THEN 1 ELSE 0 END) AS Qualified_Partner
-  FROM ReferralTree
-  GROUP BY level
-`, [userid]);
+        const partnerTreeRows = await collectReferralLevels({
+            seedColumn: 'coreferrer_code', childColumn: 'reffereral_code',
+            selectColumns: 'userid, is_partner, is_qualified', maxDepth: 10
+        });
+        const partnerLevelMap = new Map();
+        for (const row of partnerTreeRows) {
+            const level = Number(row.level);
+            const stats = partnerLevelMap.get(level) || {
+                level, Total_Partner: 0, Fees_Paid_Partner: 0, Qualified_Partner: 0
+            };
+            stats.Total_Partner += 1;
+            stats.Fees_Paid_Partner += Number(row.is_partner) === 1 ? 1 : 0;
+            stats.Qualified_Partner += Number(row.is_qualified) === 1 ? 1 : 0;
+            partnerLevelMap.set(level, stats);
+        }
+        let referral_partner_tree = Array.from(partnerLevelMap.values()).sort((a, b) => a.level - b.level);
 
         // Total Partner Qualified partner Fees Paid Partner
         // console.log(userHeightLevels, 'userHeightLevels');  
