@@ -9,6 +9,7 @@ require('dotenv').config();
 // DB pool is shared by API routes and the automatic Main Admin bootstrap.
 const { pool } = require('./dbConnection/index');
 const { ensureMainAdmin } = require('./scripts/seedMainAdmin');
+const { ensureRootUser } = require('./scripts/seedRootUser');
 
 app.use(express.json());
 app.use(express.static('public'));
@@ -53,6 +54,9 @@ async function startServer() {
 
     // Automatically create/activate the Main Admin before accepting traffic.
     await ensureMainAdmin();
+
+    // Create/verify the referral root before public registration traffic is accepted.
+    await ensureRootUser();
 
     server.listen(port, "0.0.0.0", () => {
         console.log(`API server listening on port ${port}`);

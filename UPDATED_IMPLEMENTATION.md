@@ -37,9 +37,3 @@ Use `render.yaml` or configure Build Command `npm ci`, Start Command `npm start`
 
 ## Secrets
 `.env` and the bundled Firebase service-account private key are intentionally excluded from the updated ZIP. Configure Firebase through `FIREBASE_SERVICE_ACCOUNT_JSON` if push notifications are required. Rotate credentials that were present in the originally supplied archives, including DB, SMTP, Razorpay and Firebase credentials.
-
-
-## Registration payment queue collation fix (30 Dec 2026)
-- The admin queue JOIN explicitly compares `registration_payment_requests.userid` using `utf8mb4_unicode_ci`, matching the live `user.userid` collation.
-- The registration-payment migration also normalizes the request table's `userid` column to `utf8mb4_unicode_ci` for consistent future queries.
-- No user/admin ID generation or login ID format was changed.

@@ -44,12 +44,7 @@ CREATE TABLE IF NOT EXISTS registration_payment_requests (
   UNIQUE KEY uq_registration_payment_reference (transaction_reference),
   KEY idx_registration_payment_user_status (userid, status),
   KEY idx_registration_payment_status_created (status, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Keep the registration request user key compatible with user.userid.
--- Existing request rows are preserved; only the column collation is normalized.
-ALTER TABLE registration_payment_requests
-  MODIFY COLUMN userid VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
 -- Register the new React Admin Panel page for role-based page assignment.

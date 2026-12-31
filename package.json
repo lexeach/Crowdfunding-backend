@@ -7,7 +7,8 @@
     "start": "node index_autasis.js",
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "nodemon index_autasis.js",
-    "seed:admin": "node scripts/seedMainAdmin.js"
+    "seed:admin": "node scripts/seedMainAdmin.js",
+    "seed:root": "node scripts/seedRootUser.js"
   },
   "keywords": [],
   "author": "",
