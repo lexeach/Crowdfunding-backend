@@ -80,7 +80,20 @@ async function ensureDatabaseConfiguration() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
-    console.log('[DB CONFIG] Required settings, company_bank and withdrawal_request structures verified.');
+    // Ensure the registration-payment page is registered for Admin Assignment.
+    // Main Admin sees it automatically; Team accounts can be granted access from Admin Assignment.
+    const [fileRoutesTable] = await connection.execute(
+      "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='file_routes'"
+    );
+    if (Number(fileRoutesTable[0].n)) {
+      await connection.execute(
+        "INSERT INTO file_routes (routes_name, routes_path) SELECT 'Registration Payments', 'RegistrationPayments' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM file_routes WHERE routes_path='RegistrationPayments')"
+      );
+    } else {
+      console.warn('[DB CONFIG] file_routes table is missing; Registration Payments cannot be assigned to Team accounts yet.');
+    }
+
+    console.log('[DB CONFIG] Required settings, company_bank, withdrawal_request and registration payment route verified.');
   } finally {
     connection.release();
   }
