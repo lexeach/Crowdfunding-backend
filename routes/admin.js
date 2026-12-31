@@ -769,7 +769,14 @@ router.post("/fees_data", verifyToken, async (req, res, next) => {
         if (admin_role == "Admin") {
             const [feesData] = await con.execute(`SELECT * FROM system_settings ORDER BY id DESC LIMIT 1`);
             const [admin_withdrawal] = await con.execute(`SELECT sum(amount) as admin_amount FROM admin_withdrawal`);
-            const [user_withdrawal] = await con.execute(`SELECT sum(amount) as user_amount FROM withdrawal_request WHERE status='1'`);
+            // The startup migration creates this table; retain defensive handling for older DBs.
+            let user_withdrawal = [{ user_amount: 0 }];
+            try {
+                [user_withdrawal] = await con.execute(`SELECT COALESCE(SUM(amount), 0) as user_amount FROM withdrawal_request WHERE status='1'`);
+            } catch (withdrawalError) {
+                if (withdrawalError.code !== 'ER_NO_SUCH_TABLE') throw withdrawalError;
+                console.warn('[ADMIN SETTINGS] withdrawal_request is missing; withdrawal total is temporarily zero.');
+            }
 
             // Calculate total withdrawal, handle null sums
             const adminAmount = Number(admin_withdrawal[0].admin_amount) || 0;
@@ -814,7 +821,7 @@ router.post("/update_fees_data", verifyToken, async (req, res, next) => {
             return res.status(400).json({ status: false, message: "Admin does not exist" });
         }
         if (admin_role === "Admin") {
-			const deadlineInSeconds = Number(req.body.deadline_timestamp) * 24 * 60 * 60; // Convert days to seconds
+			const deadlineInSeconds = req.body.deadline_timestamp !== undefined && req.body.deadline_timestamp !== null && req.body.deadline_timestamp !== '' ? Number(req.body.deadline_timestamp) * 24 * 60 * 60 : null; // Convert days to seconds
             // const [feesData] = await con.execute(`SELECT * FROM system_settings `);
             const [feesData] = await con.execute(`SELECT * FROM system_settings ORDER BY id DESC LIMIT 1`);
 
@@ -832,10 +839,10 @@ router.post("/update_fees_data", verifyToken, async (req, res, next) => {
                 COREFFERAL_REWARD_PERCENT: req.body.COREFFERAL_REWARD_PERCENT ?? feesData[0].COREFFERAL_REWARD_PERCENT,
                 is_notTurbo_per: req.body.is_notTurbo_per ?? feesData[0].is_notTurbo_per,
                 passed_perc: req.body.passed_perc ?? feesData[0].passed_perc,
-				deadline_timestamp: deadlineInSeconds??feesData[0].deadline_timestamp,
+				deadline_timestamp: deadlineInSeconds !== null && Number.isFinite(deadlineInSeconds) ? deadlineInSeconds : (feesData[0].deadline_timestamp ?? 86400),
             };
             const [update] = await con.execute(
-                `UPDATE system_settings SET tax_rate = ?, partner_referral_required = ?, partner_fee = ?, is_top_approving = ?, min_withdrawal = ?, SPONSOR_REWARD_PERCENT=?,COREFFERAL_REWARD_PERCENT=?,is_notTurbo_per=?,passed_perc=?, deadline_timestamp=?`,
+                `UPDATE system_settings SET tax_rate = ?, partner_referral_required = ?, partner_fee = ?, is_top_approving = ?, min_withdrawal = ?, SPONSOR_REWARD_PERCENT=?,COREFFERAL_REWARD_PERCENT=?,is_notTurbo_per=?,passed_perc=?, deadline_timestamp=? WHERE id = ?`,
                 [
                     updatedFields.tax_rate,
                     updatedFields.partner_referral_required,
@@ -847,6 +854,7 @@ router.post("/update_fees_data", verifyToken, async (req, res, next) => {
                     updatedFields.is_notTurbo_per,
                     updatedFields.passed_perc,
 					updatedFields.deadline_timestamp,
+                    feesData[0].id,
                 ]
             );
             if (update.affectedRows) {

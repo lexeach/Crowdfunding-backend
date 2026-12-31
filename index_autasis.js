@@ -10,6 +10,7 @@ require('dotenv').config();
 const { pool } = require('./dbConnection/index');
 const { ensureMainAdmin } = require('./scripts/seedMainAdmin');
 const { ensureRootUser } = require('./scripts/seedRootUser');
+const { ensureDatabaseConfiguration } = require('./scripts/ensureDatabaseConfiguration');
 
 app.use(express.json());
 app.use(express.static('public'));
@@ -51,6 +52,9 @@ async function startServer() {
     const dbConnection = await pool.getConnection();
     dbConnection.release();
     console.log('Connected to MySQL (startup check).');
+
+    // Verify and initialize required database structures before serving requests.
+    await ensureDatabaseConfiguration();
 
     // Automatically create/activate the Main Admin before accepting traffic.
     await ensureMainAdmin();
