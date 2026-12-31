@@ -57,6 +57,37 @@ async function ensureDatabaseConfiguration() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
+    // Manual registration payments must be present in the runtime schema, not only in a one-off SQL file.
+    // Match the legacy user.userid collation so lookups and joins behave consistently.
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS registration_payment_requests (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        request_id VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+        userid VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+        amount DECIMAL(12,2) NOT NULL,
+        depositor_name VARCHAR(180) NOT NULL,
+        transaction_reference VARCHAR(180) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+        payment_mode VARCHAR(40) NOT NULL,
+        payment_date DATE NOT NULL,
+        proof_path VARCHAR(500) NOT NULL,
+        status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+        comment TEXT NULL,
+        reviewed_by VARCHAR(80) NULL,
+        reviewed_at BIGINT NULL,
+        created_at BIGINT NOT NULL,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_registration_payment_request_id (request_id),
+        UNIQUE KEY uq_registration_payment_reference (transaction_reference),
+        KEY idx_registration_payment_user_status (userid, status),
+        KEY idx_registration_payment_status_created (status, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    // Repair tables created earlier with the database's default (often general_ci) collation.
+    await connection.query(`ALTER TABLE registration_payment_requests
+      MODIFY userid VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+      MODIFY request_id VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+      MODIFY transaction_reference VARCHAR(180) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL`);
+
     await connection.query(`
       CREATE TABLE IF NOT EXISTS withdrawal_request (
         id INT NOT NULL AUTO_INCREMENT,
@@ -93,7 +124,7 @@ async function ensureDatabaseConfiguration() {
       console.warn('[DB CONFIG] file_routes table is missing; Registration Payments cannot be assigned to Team accounts yet.');
     }
 
-    console.log('[DB CONFIG] Required settings, company_bank, withdrawal_request and registration payment route verified.');
+    console.log('[DB CONFIG] Required settings, company_bank, registration payment requests, withdrawal_request and admin route verified.');
   } finally {
     connection.release();
   }

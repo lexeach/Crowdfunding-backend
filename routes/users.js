@@ -9,6 +9,7 @@ const { censorEmail } = require('../middleware/string.js');
 const { createOtp, createUserId, trx_id } = require('../controllers/createRandomNum.js');
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 const multer = require("multer");
 const level_controller = require('../controllers/getLevel_income.js');
 const { activateLevelOne } = require("../controllers/activateLevelOne");
@@ -518,8 +519,8 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
             userHeightLevels: userHeightLevels,
             partnerHeightLevels: partnerHeightLevels,
             exam_cleard_user: exam_cleard_user,
-            passed_perc: system_settings.passed_perc,
-			partner_referral_required: system_settings.partner_referral_required,
+            passed_perc: system_settings?.passed_perc ?? 0,
+			partner_referral_required: system_settings?.partner_referral_required ?? 0,
             referral_partner_tree: referral_partner_tree,
         };
         return res.status(200).json({ data: combinedData });
@@ -942,33 +943,60 @@ router.post("/registration-manual-payment", verifyToken, registrationProofUpload
     const userid = req.user.userid;
     const { depositor_name, transaction_reference, payment_mode, payment_date } = req.body;
     if (!depositor_name || !transaction_reference || !payment_mode || !payment_date || !req.file) {
+        if (req.file) fs.unlink(req.file.path, () => {});
         return res.status(400).json({ status: false, message: "Please provide all payment details and upload payment proof." });
     }
     const mime = req.file.mimetype || "";
     if (!["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(mime)) {
+        fs.unlink(req.file.path, () => {});
         return res.status(400).json({ status: false, message: "Proof must be JPG, PNG, WEBP or PDF." });
     }
     const conn = await pool.getConnection();
+    let transactionStarted = false;
     try {
         const [[settings]] = await conn.execute("SELECT registration_payment_mode FROM system_settings ORDER BY id DESC LIMIT 1");
         if (!settings || settings.registration_payment_mode !== "manual") {
+            fs.unlink(req.file.path, () => {});
             return res.status(403).json({ status: false, message: "Manual payment is not currently enabled." });
         }
         const [[user]] = await conn.execute("SELECT userid, block FROM user WHERE userid = ? LIMIT 1", [userid]);
-        if (!user || Number(user.block) !== 0) return res.status(403).json({ status: false, message: "User not found or blocked." });
+        if (!user || Number(user.block) !== 0) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(403).json({ status: false, message: "User not found or blocked." });
+        }
         const [[active]] = await conn.execute("SELECT EXISTS(SELECT 1 FROM user_levels WHERE userid=? AND level=1 AND is_active=TRUE) AS active", [userid]);
-        if (active.active) return res.status(409).json({ status: false, message: "Level 1 is already activated." });
+        if (active.active) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(409).json({ status: false, message: "Level 1 is already activated." });
+        }
         const [[pending]] = await conn.execute("SELECT id FROM registration_payment_requests WHERE userid=? AND status='pending' LIMIT 1", [userid]);
-        if (pending) return res.status(409).json({ status: false, message: "You already have a pending manual payment request." });
+        if (pending) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(409).json({ status: false, message: "You already have a pending manual payment request." });
+        }
+        const normalizedReference = String(transaction_reference).trim();
+        const [[duplicateReference]] = await conn.execute(
+            "SELECT request_id, status FROM registration_payment_requests WHERE transaction_reference=? LIMIT 1",
+            [normalizedReference]
+        );
+        if (duplicateReference) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(409).json({ status: false, message: "This transaction reference has already been submitted." });
+        }
         const [[level]] = await conn.execute("SELECT amount FROM levels WHERE level=1 LIMIT 1");
-        if (!level || Number(level.amount) <= 0) return res.status(500).json({ status: false, message: "Level 1 fee is not configured." });
-        const transactionId = await trx_id();
+        if (!level || Number(level.amount) <= 0) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(500).json({ status: false, message: "Level 1 fee is not configured." });
+        }
+        // A dedicated cryptographic request ID avoids reusing the generic timestamp-based trx_id.
+        const transactionId = `REG-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
         const proofPath = req.file.filename;
         const time = Math.floor(Date.now() / 1000);
         await conn.beginTransaction();
+        transactionStarted = true;
         await conn.execute(
             `INSERT INTO registration_payment_requests (request_id, userid, amount, depositor_name, transaction_reference, payment_mode, payment_date, proof_path, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-            [transactionId, userid, Number(level.amount), depositor_name.trim(), transaction_reference.trim(), payment_mode, payment_date, proofPath, time]
+            [transactionId, userid, Number(level.amount), String(depositor_name).trim(), normalizedReference, String(payment_mode).trim(), payment_date, proofPath, time]
         );
         await conn.execute(
             `INSERT INTO transaction_history (userid, transaction_id, transaction_type, amount, old_balance, current_balance, datetime, status, upgrade_level) VALUES (?, ?, 'registration', ?, 0, 0, ?, 'pending', 1)`,
@@ -976,11 +1004,17 @@ router.post("/registration-manual-payment", verifyToken, registrationProofUpload
         );
         await conn.execute("INSERT INTO notification_history (userid, action, type, status, time) VALUES (?, ?, ?, 0, ?)", [userid, "Manual Level 1 payment submitted for approval", "istransaction", time]);
         await conn.commit();
+        transactionStarted = false;
         return res.status(200).json({ status: true, request_id: transactionId, message: "Payment proof submitted. Your Level 1 will activate after admin approval." });
     } catch (error) {
-        await conn.rollback();
-        console.error("Manual registration payment error:", error);
-        if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ status: false, message: "This transaction reference has already been submitted." });
+        if (transactionStarted) await conn.rollback();
+        if (req.file) fs.unlink(req.file.path, () => {});
+        console.error("Manual registration payment error:", { code: error.code, sqlMessage: error.sqlMessage, message: error.message });
+        // Do not label every ER_DUP_ENTRY as a duplicate UTR: it may be a request/transaction ID collision.
+        if (error.code === "ER_DUP_ENTRY" && String(error.message || "").includes("uq_registration_payment_reference")) {
+            return res.status(409).json({ status: false, message: "This transaction reference has already been submitted." });
+        }
+        if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ status: false, message: "A duplicate payment request was detected. Please refresh and try again." });
         return res.status(500).json({ status: false, message: "Unable to submit manual payment request." });
     } finally { conn.release(); }
 });

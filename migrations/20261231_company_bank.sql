@@ -8,6 +8,6 @@ CREATE TABLE IF NOT EXISTS `company_bank` (
   `acc_holder` VARCHAR(50) NOT NULL,
   `pan_no` VARCHAR(20) NOT NULL,
   `status` ENUM('0','1','2') NOT NULL DEFAULT '0',
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at` DATETIME NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

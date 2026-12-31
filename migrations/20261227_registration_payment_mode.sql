@@ -26,11 +26,11 @@ ALTER TABLE transaction_history MODIFY COLUMN status VARCHAR(30) NULL DEFAULT 'p
 
 CREATE TABLE IF NOT EXISTS registration_payment_requests (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  request_id VARCHAR(80) NOT NULL,
-  userid VARCHAR(80) NOT NULL,
+  request_id VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  userid VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   depositor_name VARCHAR(180) NOT NULL,
-  transaction_reference VARCHAR(180) NOT NULL,
+  transaction_reference VARCHAR(180) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   payment_mode VARCHAR(40) NOT NULL,
   payment_date DATE NOT NULL,
   proof_path VARCHAR(500) NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS registration_payment_requests (
   UNIQUE KEY uq_registration_payment_reference (transaction_reference),
   KEY idx_registration_payment_user_status (userid, status),
   KEY idx_registration_payment_status_created (status, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
 -- Register the new React Admin Panel page for role-based page assignment.
