@@ -9,10 +9,17 @@ const bcrypt = require("bcrypt");
 const { pool } = require("../dbConnection/index");
 const { createUserId } = require("../controllers/createRandomNum");
 
-const ROOT_EMAIL = (process.env.ROOT_USER_EMAIL || "root@autasis.system").trim().toLowerCase();
+const ROOT_EMAIL = (process.env.ROOT_USER_EMAIL || "").trim().toLowerCase();
+const ROOT_PASSWORD = process.env.ROOT_USER_PASSWORD || "";
 const ROOT_NAME = (process.env.ROOT_USER_NAME || "AUTASIS ROOT USER").trim();
 
 async function ensureRootUser() {
+  if (!ROOT_EMAIL || !ROOT_PASSWORD) {
+    throw new Error("ROOT_USER_EMAIL and ROOT_USER_PASSWORD must be configured in the Render environment.");
+  }
+  if (ROOT_PASSWORD.length < 8) {
+    throw new Error("ROOT_USER_PASSWORD must be at least 8 characters long.");
+  }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -29,11 +36,12 @@ async function ensureRootUser() {
       );
       await conn.commit();
       console.log(`[ROOT USER] Existing referral root verified. User ID: ${root.userid}`);
+      console.log("[ROOT USER] Existing password preserved; environment password is applied only when the root account is first created.");
       return { created: false, userid: root.userid };
     }
 
     const userid = await createUserId();
-    const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
+    const passwordHash = await bcrypt.hash(ROOT_PASSWORD, 10);
     const paymentPassword = crypto.randomBytes(18).toString("hex");
     const now = Math.floor(Date.now() / 1000);
 
@@ -68,6 +76,8 @@ async function ensureRootUser() {
 
     await conn.commit();
     console.log(`[ROOT USER] Created initial referral root. User ID: ${userid}`);
+    console.log(`[ROOT USER] Email: ${ROOT_EMAIL}`);
+    console.log(`[ROOT USER] Configured password saved as bcrypt hash.`);
     console.log(`[ROOT USER] Use ${userid} for both Referral ID and Co-Referral ID for first public registration.`);
     return { created: true, userid };
   } catch (error) {
