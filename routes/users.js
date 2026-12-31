@@ -456,7 +456,20 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
         let [transaction_history] = await pool.execute("SELECT * FROM `transaction_history` WHERE userid=? AND  status != 'pending' order by id desc", [userid]);
         let [reffereral_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE reffereral_code=? AND status !=? order by id desc", [userid, 0]);
         let [partner_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE coreferrer_code=? AND status !=? order by id desc", [userid, 0]);
-        let [company_banks] = await pool.execute("SELECT `bank_name`, `ifsc`, `acc_no`,`acc_holder`, `pan_no`, `status` FROM `company_bank` WHERE status=1 order by id desc");
+        // Company bank details are optional during authentication. Older databases
+        // may not have the company_bank table yet; do not block login/OTP verification.
+        let company_banks = [];
+        try {
+            [company_banks] = await pool.execute(
+                "SELECT `bank_name`, `ifsc`, `acc_no`, `acc_holder`, `pan_no`, `status` FROM `company_bank` WHERE status='1' ORDER BY id DESC"
+            );
+        } catch (companyBankError) {
+            if (companyBankError.code === 'ER_NO_SUCH_TABLE') {
+                console.warn('[AUTH] company_bank table is missing; returning empty company bank data. Apply the company_bank migration before enabling company bank details.');
+            } else {
+                throw companyBankError;
+            }
+        }
         const [systemMaintenance] = await pool.execute("SELECT * FROM `system_maintenance` WHERE `id`=1");
         const [mergedUserLevels] = await pool.execute(`SELECT l.level, l.amount AS default_amount, IFNULL(uup.amount, 0) AS power_am, IFNULL(ul.is_active, 0) AS is_active, ul.upgrade_time FROM levels l LEFT JOIN user_upgrade_power uup ON l.level = uup.level AND uup.userid = ? LEFT JOIN user_levels ul ON l.level = ul.level AND ul.userid = ? WHERE l.status = 1 ORDER BY l.level ASC`, [userid, userid]);
         const [mergedPartnerLevels] = await pool.execute(`SELECT l.level, l.amount AS default_amount, IFNULL(pup.amount, 0) AS power_am, IFNULL(pl.is_active, 0) AS is_active, pl.upgrade_time FROM levels l LEFT JOIN partner_upgrade_power pup ON l.level = pup.level AND pup.userid = ? LEFT JOIN partner_levels pl ON l.level = pl.level AND pl.userid = ? WHERE l.status = 1 ORDER BY l.level ASC`, [userid, userid]);
