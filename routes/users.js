@@ -230,9 +230,18 @@ router.post("/verify", async (req, res, next) => {
     if (message) return res.status(400).json({ error: message });
     try {
         const time = Math.floor(Date.now() / 1000);
-        const [exists] = await pool.execute("SELECT `userid`, `user_name` FROM `user` WHERE `userid`=? AND otp=? AND otp_created_at >= NOW() - INTERVAL 10 MINUTE", [userid, otp]);
+        let exists;
+        if (process.env.OTP_TEST_MODE === "true") {
+            // Controlled testing only: accept the fixed test OTP without the 10-minute expiry check.
+            if (String(otp) !== "12345") {
+                return res.status(403).json({ error: "Invalid test OTP. Please enter 12345." });
+            }
+            [exists] = await pool.execute("SELECT `userid`, `user_name` FROM `user` WHERE `userid`=?", [userid]);
+        } else {
+            [exists] = await pool.execute("SELECT `userid`, `user_name` FROM `user` WHERE `userid`=? AND otp=? AND otp_created_at >= NOW() - INTERVAL 10 MINUTE", [userid, otp]);
+        }
         if (exists.length == 0) {
-            return res.status(403).json({ error: "OTP expired." });
+            return res.status(403).json({ error: "OTP expired or invalid." });
         }
         const [udpatePassword] = await pool.execute("UPDATE `user` SET `lastActive_date`=?, `otp`='' WHERE userid=?", [time, userid]);
         if (udpatePassword.affectedRows > 0) {
