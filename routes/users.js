@@ -454,7 +454,13 @@ router.post("/authanticate", verifyToken, async (req, res, next) => {
             seedColumn: 'reffereral_code', childColumn: 'reffereral_code',
             selectColumns: referralTreeColumns, maxDepth: 5
         });
-        let [transaction_history] = await pool.execute("SELECT * FROM `transaction_history` WHERE userid=? AND  status != 'pending' order by id desc", [userid]);
+        let [transaction_history] = await pool.execute(
+            `SELECT * FROM transaction_history WHERE userid=?
+             AND (status IS NULL OR status <> 'pending'
+                  OR transaction_type IN ('referral_bonus', 'coreferral_bonus', 'partner upgrade bonus', 'upgrade bonus'))
+             ORDER BY id DESC`,
+            [userid]
+        );
         let [reffereral_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE reffereral_code=? AND status !=? order by id desc", [userid, 0]);
         let [partner_user] = await pool.execute("SELECT userid,user_name,user_email,country_code,mobile_no,income,level_income_received,coreferrer_code,referred_users,coreferred_users,registration_date,selfie,wallet_Address,is_partner,is_qualified,is_top_approved FROM `user` WHERE coreferrer_code=? AND status !=? order by id desc", [userid, 0]);
         // Company bank details are optional during authentication. Older databases

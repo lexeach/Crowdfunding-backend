@@ -192,7 +192,7 @@ const processReferralBonuses = async (conn, userId, referral_user, level, amount
         await conn.execute(
             `INSERT INTO transaction_history 
              (userid, transaction_id,payment_id, transaction_type, amount, old_balance, current_balance,sender_id,level,
-              datetime,upgrade_level,power,old_power,current_power) VALUES (?, ?, ? , ?, ?, ?, ?, ?, ?,?,?,?,?,?)`,
+              datetime,upgrade_level,power,old_power,current_power,status) VALUES (?, ?, ? , ?, ?, ?, ?, ?, ?,?,?,?,?,?, 'completed')`,
             [referrerId, txId, payment_id, trx_type, bonusAmount, userPreIncome, userCurrIncome, referral_user, level,
                 time, pool, upgradePowerBonus, userPrePower, userCurrPower
             ]
@@ -319,7 +319,7 @@ const processCoreferralBonuses = async (conn, userId, referral_user, level, amou
         await conn.execute(
             `INSERT INTO transaction_history 
              (userid, transaction_id,payment_id, transaction_type, amount, old_balance, current_balance,sender_id,level,
-              datetime,upgrade_level,power,old_power,current_power) VALUES (?, ?, ? , ?, ?, ?, ?, ?, ?,?,?,?,?,?)`,
+              datetime,upgrade_level,power,old_power,current_power,status) VALUES (?, ?, ? , ?, ?, ?, ?, ?, ?,?,?,?,?,?, 'completed')`,
             [coreferrerId, txId, payment_id, trx_type, bonusAmount, userPreIncome, userCurrIncome, referral_user, level,
                 time, pool, upgradePowerBonus, userPrePower, userCurrPower
             ]
