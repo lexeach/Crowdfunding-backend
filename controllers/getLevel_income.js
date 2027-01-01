@@ -10,49 +10,33 @@ const { trx_id } = require('./createRandomNum');
 
 // Calculate referral bonus
 const calculateReferralBonusWithTurboCheck = async (conn, level, pool, amount, referrerId) => {
-    // Validate input parameters
-    if (!level || !pool || !amount || !referrerId) {
-        throw new Error('Invalid parameters for bonus calculation');
-    }
-    let bonusAmount;
-
-    // Match Solidity logic for level vs pool comparison
-    if (level === pool) {
-
-        const [system_data] = await conn.execute('SELECT * FROM system_settings');
-        if (system_data.length == 0) {
-            console.log('system data not found');
-            return;
-        }
-        // Get user's turbo status
-        const [user] = await conn.execute(`SELECT is_turbo FROM user WHERE userid = ? LIMIT 1`, [referrerId]);
-        if (!user || !user.length) {
-            throw new Error(`Referrer ${referrerId} not found`);
-        }
-        //check level is active or not
-        const [isActive_Level] = await conn.execute(
-            `SELECT 1 FROM user_levels WHERE userid = ? AND level = ? AND is_active = TRUE LIMIT 1`,
-            [referrerId, pool]
-        );
-        // Apply turbo or non-turbo percentage as in Solidity
-        if (user[0].is_turbo && isActive_Level.length > 0) {
-            console.log(user[0].is_turbo && isActive_Level, 'user[0].is_turbo && isActive_Level');
-
-            const SPONSOR_REWARD_PERCENT = system_data[0].SPONSOR_REWARD_PERCENT
-            bonusAmount = (parseFloat(SPONSOR_REWARD_PERCENT) / 100) * parseFloat(amount);  // 20% for turbo
-        } else {
-            const is_notTurbo_per = system_data[0].is_notTurbo_per;
-            bonusAmount = (parseFloat(is_notTurbo_per) / 100) * parseFloat(amount);  //10% for without turbo
-            const SPONSOR_REWARD_PERCENT = system_data[0].SPONSOR_REWARD_PERCENT
-            let mainbonus = (parseFloat(SPONSOR_REWARD_PERCENT) / 100) * parseFloat(amount);  // 20% for turbo
-            await conn.execute('UPDATE user SET turbo_income = turbo_income + ? WHERE userid = ?', [(mainbonus - bonusAmount), referrerId]);
-        }
-    } else {
-        // 1% for other levels
-        bonusAmount = amount / 100;
+    // Business rule: every direct Referral ID owner receives the configured
+    // SPONSOR_REWARD_PERCENT, regardless of Turbo status or active level.
+    // Co-referral and partner rewards are calculated separately below.
+    if (!level || !pool || !Number.isFinite(Number(amount)) || Number(amount) <= 0 || !referrerId) {
+        throw new Error('Invalid parameters for referral bonus calculation');
     }
 
-    return parseFloat(bonusAmount);
+    if (Number(level) !== Number(pool)) {
+        // Preserve the existing 1% rule for non-Level-1 upgrade distributions.
+        return Number(amount) / 100;
+    }
+
+    const [systemData] = await conn.execute(
+        'SELECT SPONSOR_REWARD_PERCENT FROM system_settings ORDER BY id ASC LIMIT 1'
+    );
+    if (!systemData || !systemData.length) {
+        throw new Error('System settings not found for referral bonus calculation');
+    }
+
+    const percentage = Number(systemData[0].SPONSOR_REWARD_PERCENT);
+    if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
+        throw new Error(`Invalid SPONSOR_REWARD_PERCENT configured: ${systemData[0].SPONSOR_REWARD_PERCENT}`);
+    }
+
+    const bonusAmount = (percentage / 100) * Number(amount);
+    console.log(`[REFERRAL BONUS] Referrer ${referrerId}: ${percentage}% of ${amount} = ${bonusAmount}; Turbo status does not affect eligibility.`);
+    return bonusAmount;
 };
 
 // Calculate coreferral bonus
@@ -113,10 +97,29 @@ const processReferralBonuses = async (conn, userId, referral_user, level, amount
         }
         const referrerId = user[0].reffereral_code;
         if (!referrerId) return;
-        // Calculate bonus amount with turbo check
+
+        // Eligibility rule: direct referrer must have Level 1 active.
+        // Turbo status does not affect eligibility or the 70% reward rate.
+        const [activeLevelOne] = await conn.execute(
+            `SELECT 1 FROM user_levels WHERE userid = ? AND level = 1 AND is_active = TRUE LIMIT 1`,
+            [referrerId]
+        );
+        if (!activeLevelOne || activeLevelOne.length === 0) {
+            console.log(`[REFERRAL BONUS] Skipped for referrer ${referrerId}: Level 1 is not active.`);
+            return;
+        }
+
+        // Calculate the configured direct referral reward (70% in current settings),
+        // independently of Turbo status.
         const bonusAmount = await calculateReferralBonusWithTurboCheck(conn, level, pool, amount, referrerId);
-        if (isNaN(bonusAmount) || bonusAmount <= 0) {
+        if (!Number.isFinite(Number(bonusAmount)) || Number(bonusAmount) < 0) {
             throw new Error(`Invalid bonus amount calculated: ${bonusAmount}`);
+        }
+        // A zero configured reward means no referral payout for this account.
+        // It must not block an otherwise valid Level 1 activation/payment approval.
+        if (Number(bonusAmount) === 0) {
+            console.log(`[REFERRAL BONUS] Skipped zero-value bonus for referrer ${referrerId}; Level 1 activation will continue.`);
+            return;
         }
 
         // Get referrer's data with transaction safety
@@ -238,9 +241,14 @@ const processCoreferralBonuses = async (conn, userId, referral_user, level, amou
         //  Calculate bonus amount with validation
         const bonusAmount = await calculateCoreferralBonusWithTurboCheck(conn, level, pool, amount, coreferrerId);
 
-        if (isNaN(bonusAmount) || bonusAmount <= 0) {
+        if (!Number.isFinite(Number(bonusAmount)) || Number(bonusAmount) < 0) {
             throw new Error(`Invalid bonus amount calculated: ${bonusAmount}`);
-        };
+        }
+        // A zero configured reward means no co-referral payout; do not fail activation.
+        if (Number(bonusAmount) === 0) {
+            console.log(`[CO-REFERRAL BONUS] Skipped zero-value bonus for co-referrer ${coreferrerId}; Level 1 activation will continue.`);
+            return;
+        }
 
         //  Check partner next level activation status 
         const [hasNextLevel] = await conn.execute(
