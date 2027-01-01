@@ -378,11 +378,32 @@ router.post("/registration-payment-approval", verifyToken, async (req, res) => {
         if (request.status !== "pending") { await conn.rollback(); return res.status(409).json({ status: false, message: "This request has already been processed." }); }
         const timeNow = Math.floor(Date.now() / 1000);
         if (status === "approved") {
-            await activateLevelOne(conn, request.userid, `MANUAL-${request.request_id}`, timeNow);
-            await conn.execute("UPDATE transaction_history SET payment_id=?, status='completed' WHERE userid=? AND transaction_id=? AND transaction_type='registration'", [`MANUAL-${request.request_id}`, request.userid, request.request_id]);
+            const manualReference = String(request.transaction_reference || "").trim();
+            if (!manualReference) throw new Error("Manual transaction reference is missing.");
+
+            // A manual reference becomes a ledger transaction only after approval.
+            // Also prevent reuse of a reference already recorded by a gateway or another payment.
+            const [[duplicateLedgerReference]] = await conn.execute(
+                "SELECT transaction_id FROM transaction_history WHERE transaction_id=? LIMIT 1",
+                [manualReference]
+            );
+            if (duplicateLedgerReference) throw new Error("This transaction reference is already recorded in transaction history.");
+
+            await activateLevelOne(conn, request.userid, manualReference, timeNow);
+            // Remove the old pre-approval placeholder created by earlier builds, if present.
+            await conn.execute(
+                "DELETE FROM transaction_history WHERE userid=? AND transaction_id=? AND transaction_type='registration' AND status='pending'",
+                [request.userid, request.request_id]
+            );
+            await conn.execute(
+                `INSERT INTO transaction_history
+                 (userid, transaction_id, payment_id, transaction_type, amount, old_balance, current_balance, datetime, status, upgrade_level)
+                 VALUES (?, ?, ?, 'registration', ?, 0, 0, ?, 'completed', 1)`,
+                [request.userid, manualReference, manualReference, request.amount, timeNow]
+            );
             await conn.execute("INSERT INTO notification_history (userid, action, type, status, time) VALUES (?, ?, ?, 0, ?)", [request.userid, "Manual payment approved. Level 1 activated.", "activation_level", timeNow]);
         } else {
-            await conn.execute("UPDATE transaction_history SET status='rejected' WHERE userid=? AND transaction_id=? AND transaction_type='registration'", [request.userid, request.request_id]);
+            // Rejected requests stay only in the review table; no ledger transaction is created.
             await conn.execute("INSERT INTO notification_history (userid, action, type, status, time) VALUES (?, ?, ?, 0, ?)", [request.userid, "Manual registration payment was rejected. Please contact support.", "istransaction", timeNow]);
         }
         await conn.execute("UPDATE registration_payment_requests SET status=?, comment=?, reviewed_by=?, reviewed_at=? WHERE request_id=?", [status, comment, admin_id, timeNow, request_id]);

@@ -998,10 +998,8 @@ router.post("/registration-manual-payment", verifyToken, registrationProofUpload
             `INSERT INTO registration_payment_requests (request_id, userid, amount, depositor_name, transaction_reference, payment_mode, payment_date, proof_path, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
             [transactionId, userid, Number(level.amount), String(depositor_name).trim(), normalizedReference, String(payment_mode).trim(), payment_date, proofPath, time]
         );
-        await conn.execute(
-            `INSERT INTO transaction_history (userid, transaction_id, transaction_type, amount, old_balance, current_balance, datetime, status, upgrade_level) VALUES (?, ?, 'registration', ?, 0, 0, ?, 'pending', 1)`,
-            [userid, transactionId, Number(level.amount), time]
-        );
+        // Do not create a successful/ledger transaction before admin approval.
+        // The user-entered reference remains only in registration_payment_requests while pending.
         await conn.execute("INSERT INTO notification_history (userid, action, type, status, time) VALUES (?, ?, ?, 0, ?)", [userid, "Manual Level 1 payment submitted for approval", "istransaction", time]);
         await conn.commit();
         transactionStarted = false;

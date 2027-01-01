@@ -82,6 +82,16 @@ async function ensureDatabaseConfiguration() {
         KEY idx_registration_payment_status_created (status, created_at)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    // Repair legacy/manual table definitions: id must auto-increment or each insert may reuse 0.
+    const [requestIdColumn] = await connection.execute(
+      "SELECT COLUMN_TYPE, EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='registration_payment_requests' AND COLUMN_NAME='id' LIMIT 1"
+    );
+    if (!requestIdColumn.length) throw new Error('registration_payment_requests.id is missing. Restore the table schema before starting the API.');
+    if (!String(requestIdColumn[0].EXTRA || '').toLowerCase().includes('auto_increment')) {
+      await connection.query('ALTER TABLE registration_payment_requests MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT');
+      console.log('[DB CONFIG] Repaired registration_payment_requests.id to AUTO_INCREMENT.');
+    }
+
     // Repair tables created earlier with the database's default (often general_ci) collation.
     await connection.query(`ALTER TABLE registration_payment_requests
       MODIFY userid VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
